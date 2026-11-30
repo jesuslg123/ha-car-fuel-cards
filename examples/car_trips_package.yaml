@@ -1,0 +1,78 @@
+# Home Assistant package: per-trip fuel consumption sensors for car-trips-card.
+#
+# 1. Enable packages in configuration.yaml:
+#      homeassistant:
+#        packages: !include_dir_named packages
+# 2. Copy this file to /config/packages/car_trips.yaml
+# 3. Replace the two source sensors below with your car's entities:
+#      sensor.my_car_mileage        -> odometer (km), state_class total_increasing
+#      sensor.my_car_fuel_quantity  -> fuel in the tank (L)
+# 4. Restart Home Assistant (or reload template entities).
+#
+# A "trip" is recorded every time the odometer increases (most connected-car
+# integrations only report at the end of a trip). If the fuel level goes up,
+# the trip is marked as a refuel and the "since refuel" average starts again.
+
+template:
+  - trigger:
+      - trigger: state
+        entity_id: sensor.my_car_mileage
+        for:
+          seconds: 20 # let the fuel sensor update in the same refresh
+    condition:
+      - condition: template
+        value_template: >
+          {% set km = states('sensor.my_car_mileage') %}
+          {% set prev = state_attr('sensor.car_last_trip_consumption', 'km_end') %}
+          {{ is_number(km) and is_number(states('sensor.my_car_fuel_quantity'))
+             and (prev is none or km | float > prev | float) }}
+    action:
+      - variables:
+          ent: sensor.car_last_trip_consumption
+          km: "{{ states('sensor.my_car_mileage') | float }}"
+          litres: "{{ states('sensor.my_car_fuel_quantity') | float }}"
+          km_prev: "{{ state_attr(ent, 'km_end') | float(km) }}"
+          l_prev: "{{ state_attr(ent, 'litres_end') | float(litres) }}"
+          start: "{{ state_attr(ent, 'end') or now().isoformat() }}"
+          dist: "{{ (km - km_prev) | round(0) }}"
+          refuel: "{{ litres > l_prev }}"
+          used: "{{ 0 if refuel else (l_prev - litres) | round(1) }}"
+          l100: "{{ ((used / dist) * 100) | round(1) if (dist > 0 and not refuel) else none }}"
+          km_rf: "{{ 0 if refuel else (state_attr(ent, 'km_since_refuel') | float(0) + dist) }}"
+          l_rf: "{{ 0 if refuel else (state_attr(ent, 'litres_since_refuel') | float(0) + used) }}"
+          trip:
+            start: "{{ start }}"
+            end: "{{ now().isoformat() }}"
+            km: "{{ dist }}"
+            litres: "{{ used }}"
+            l100: "{{ l100 }}"
+            refuel: "{{ refuel }}"
+    sensor:
+      - name: "Car last trip consumption"
+        unique_id: car_last_trip_consumption
+        icon: mdi:gas-station
+        unit_of_measurement: "L/100km"
+        state_class: measurement
+        state: "{{ l100 }}"
+        attributes:
+          km_end: "{{ km }}"
+          litres_end: "{{ litres }}"
+          end: "{{ now().isoformat() }}"
+          start: "{{ start }}"
+          distance: "{{ dist }}"
+          litres_used: "{{ used }}"
+          km_since_refuel: "{{ km_rf }}"
+          litres_since_refuel: "{{ l_rf }}"
+          # Keep it under ~50 trips: the recorder drops attributes larger than 16 KB.
+          trips: "{{ ((state_attr(ent, 'trips') or []) + [trip])[-50:] }}"
+
+  - sensor:
+      - name: "Car average consumption since refuel"
+        unique_id: car_average_consumption_since_refuel
+        icon: mdi:fuel
+        unit_of_measurement: "L/100km"
+        state_class: measurement
+        state: >
+          {% set k = state_attr('sensor.car_last_trip_consumption', 'km_since_refuel') | float(0) %}
+          {% set l = state_attr('sensor.car_last_trip_consumption', 'litres_since_refuel') | float(0) %}
+          {{ (l / k * 100) | round(1) if k > 0 else none }}
