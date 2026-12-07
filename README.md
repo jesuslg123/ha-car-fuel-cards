@@ -53,6 +53,8 @@ Needs a sensor that keeps a list of trips in an attribute. A ready-to-use templa
 [`examples/car_trips_package.yaml`](examples/car_trips_package.yaml): copy it, change the two source entities, restart.
 It also creates **Car average consumption since refuel**, handy as a tile.
 
+If the car doesn't report right after refuelling (some only report when switched off *and* locked), the refuel shows up at the end of the next trip. The package then estimates that trip with the previous tank's average and the card shows it as `~5.1 L/100` with a ⛽ mark.
+
 ```yaml
 type: custom:car-trips-card
 entity: sensor.car_last_trip_consumption
@@ -61,7 +63,7 @@ entity: sensor.car_last_trip_consumption
 | Option | Default | Description |
 |---|---|---|
 | `entity` | **required** | Sensor with the trips attribute |
-| `attribute` | `trips` | Attribute holding the list (`{end, km, litres, l100, refuel}` items) |
+| `attribute` | `trips` | Attribute holding the list (`{end, km, litres, l100, refuel, estimated}` items) |
 | `title` | `Recent trips` | Card title |
 | `page_size` | `8` | Trips loaded per page |
 | `min_km` | `15` | Shorter trips show "short" instead of a consumption value |

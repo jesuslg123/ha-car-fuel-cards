@@ -4,7 +4,7 @@
  *  - car-trips-card: list of trips grouped by day, with progressive loading.
  * https://github.com/jesuslg123/ha-car-fuel-cards  (MIT)
  */
-const CFC_VERSION = "1.0.0";
+const CFC_VERSION = "1.1.0";
 
 const CFC_STRINGS = {
   en: {
@@ -15,8 +15,8 @@ const CFC_STRINGS = {
     loading_err: "Error loading data", no_data: "No data",
     hist_foot: (k) => `Light consumption bars: less than ${k} km in that period, low-confidence value (many cars report whole litres only). Periods with a refuel are excluded from consumption.`,
     trips: "Recent trips", of: "of", no_trips: "No trips yet", today: "Today", yesterday: "Yesterday",
-    short: "short", refuel_pill: "Refuel", refilled: "tank refilled", more: (n) => `Show ${n} more`,
-    trips_foot: (k) => `"short": under ${k} km or 0 L; with whole-litre readings that value is not reliable.`,
+    short: "short", refuel_pill: "Refuel", refilled: "tank refilled", en_route: "refuel en route", est: "estimated", more: (n) => `Show ${n} more`,
+    trips_foot: (k) => `"short": under ${k} km or 0 L; with whole-litre readings that value is not reliable. "~": refuel during the trip, estimated with the previous tank's average.`,
   },
   es: {
     history: "Histórico", week: "Semana", month: "Mes", quarter: "3 meses", year: "Año", dates: "Fechas",
@@ -26,8 +26,8 @@ const CFC_STRINGS = {
     loading_err: "Error cargando datos", no_data: "Sin datos",
     hist_foot: (k) => `Barras de consumo claras: menos de ${k} km en ese periodo, dato poco fiable (muchos coches dan los litros sin decimales). Los periodos con repostaje no cuentan para el consumo.`,
     trips: "Últimos viajes", of: "de", no_trips: "Sin viajes todavía", today: "Hoy", yesterday: "Ayer",
-    short: "corto", refuel_pill: "Repostaje", refilled: "depósito rellenado", more: (n) => `Mostrar ${n} más`,
-    trips_foot: (k) => `"corto": menos de ${k} km o 0 L; con litros sin decimales ese dato no es fiable.`,
+    short: "corto", refuel_pill: "Repostaje", refilled: "depósito rellenado", en_route: "repostaje en ruta", est: "estimado", more: (n) => `Mostrar ${n} más`,
+    trips_foot: (k) => `"corto": menos de ${k} km o 0 L; con litros sin decimales ese dato no es fiable. "~": repostaje durante el viaje, estimado con la media del depósito anterior.`,
   },
 };
 
@@ -50,6 +50,7 @@ const addDays = (d, n) => new Date(d.getFullYear(), d.getMonth(), d.getDate() + 
 const addMonths = (d, n) => new Date(d.getFullYear(), d.getMonth() + n, 1);
 const ymd = (d) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
 const tsOf = (v) => (typeof v === "number" ? v : new Date(v).getTime());
+const isTrue = (x) => x === true || x === "True" || x === "true";
 const isRefuel = (v) => v.repostaje === true || v.repostaje === "True" || v.refuel === true || v.refuel === "True";
 
 function niceMax(v, min) {
@@ -463,6 +464,7 @@ class CarTripsCard extends HTMLElement {
     this._trips = list.map((v) => ({
       end: v.fin || v.end, km: Number(v.km), litres: Number(v.litros != null ? v.litros : v.litres),
       l100: v.l100 == null || v.l100 === "None" ? null : Number(v.l100), refuel: isRefuel(v),
+      est: isTrue(v.estimado) || isTrue(v.estimated),
     })).reverse();
     this._render();
   }
@@ -471,6 +473,7 @@ class CarTripsCard extends HTMLElement {
 
   _level(v) {
     const T = CFC_STRINGS[cfcLang(this._hass, this._c)];
+    if (v.refuel && v.est && v.l100 != null) return { cls: "fuel est", txt: "~" + this._f.num(v.l100, 1) };
     if (v.refuel) return { cls: "fuel", txt: T.refuel_pill };
     if (v.km < this._c.min_km || !(v.litres > 0) || v.l100 == null) return { cls: "na", txt: T.short };
     const cls = v.l100 < this._c.good_below ? "good" : v.l100 < this._c.bad_above ? "mid" : "bad";
@@ -493,7 +496,7 @@ class CarTripsCard extends HTMLElement {
     for (const v of this._trips) {
       const k = new Date(v.end).toDateString();
       totals[k] = totals[k] || { km: 0, l: 0 };
-      if (v.refuel) continue;
+      if (v.refuel && !v.est) continue;
       totals[k].km += v.km; totals[k].l += v.litres;
     }
     const today = new Date().toDateString(), yest = new Date(Date.now() - 864e5).toDateString();
@@ -507,8 +510,8 @@ class CarTripsCard extends HTMLElement {
         ${g.rows.map((v) => {
           const lv = this._level(v);
           return `<div class="row"><div class="time">${f.hhmm(new Date(v.end))}</div>
-            <div class="info"><div class="km">${f.num(v.km)} km</div><div class="l">${v.refuel ? T.refilled : f.num(v.litres) + " L"}</div></div>
-            <div class="pill ${lv.cls}">${lv.txt}${["good", "mid", "bad"].includes(lv.cls) ? "<small> L/100</small>" : ""}</div></div>`;
+            <div class="info"><div class="km">${f.num(v.km)} km</div><div class="l">${v.refuel && v.est ? "~" + f.num(v.litres, 1) + " L · ⛽ " + T.en_route : v.refuel ? T.refilled : f.num(v.litres) + " L"}</div></div>
+            <div class="pill ${lv.cls}">${lv.txt}${["good", "mid", "bad", "fuel est"].includes(lv.cls) ? "<small> L/100</small>" : ""}</div></div>`;
         }).join("")}`;
     }).join("");
 
@@ -525,7 +528,7 @@ class CarTripsCard extends HTMLElement {
         .daytot { font-size:12px; color:var(--secondary-text-color); }
         .row { display:flex; align-items:center; gap:12px; padding:10px 0; border-bottom:1px solid color-mix(in srgb, var(--divider-color) 50%, transparent); }
         .time { width:44px; font-size:13px; color:var(--secondary-text-color); font-variant-numeric:tabular-nums; }
-        .info { flex:1; display:flex; gap:10px; align-items:baseline; }
+        .info { flex:1; display:flex; flex-wrap:wrap; column-gap:10px; row-gap:2px; align-items:baseline; }
         .km { font-size:15px; font-weight:500; color:var(--primary-text-color); font-variant-numeric:tabular-nums; }
         .l { font-size:13px; color:var(--secondary-text-color); }
         .pill { min-width:64px; text-align:center; padding:4px 10px; border-radius:999px; font-size:14px; font-weight:600; font-variant-numeric:tabular-nums; }
@@ -535,6 +538,7 @@ class CarTripsCard extends HTMLElement {
         .bad { background:color-mix(in srgb, #d9534f 16%, transparent); color:#d9534f; }
         .na { background:var(--secondary-background-color); color:var(--secondary-text-color); font-weight:400; font-size:12px; }
         .fuel { background:color-mix(in srgb, #4a90d9 16%, transparent); color:#4a90d9; font-size:12px; }
+        .fuel.est { font-size:14px; }
         .more { display:block; width:100%; margin:10px 0 4px; padding:10px; border:none; border-radius:10px; background:var(--secondary-background-color); color:var(--primary-color); font:inherit; font-size:14px; font-weight:500; cursor:pointer; }
         .foot { font-size:11px; color:var(--secondary-text-color); padding:8px 0 4px; }
         .empty { padding:16px 0; color:var(--secondary-text-color); }

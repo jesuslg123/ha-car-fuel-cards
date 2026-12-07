@@ -12,6 +12,12 @@
 # A "trip" is recorded every time the odometer increases (most connected-car
 # integrations only report at the end of a trip). If the fuel level goes up,
 # the trip is marked as a refuel and the "since refuel" average starts again.
+#
+# Refuel en route: if the car did not report right after refuelling (many cars
+# only report when the engine is switched off AND the car is locked), the next
+# report already includes the following trip. When a refuel trip is 5 km or
+# longer, it is assumed the refuel happened at the start and the trip is
+# estimated with the previous tank's average (flag `estimated: true`).
 
 template:
   - trigger:
@@ -36,8 +42,12 @@ template:
           start: "{{ state_attr(ent, 'end') or now().isoformat() }}"
           dist: "{{ (km - km_prev) | round(0) }}"
           refuel: "{{ litres > l_prev }}"
-          used: "{{ 0 if refuel else (l_prev - litres) | round(1) }}"
-          l100: "{{ ((used / dist) * 100) | round(1) if (dist > 0 and not refuel) else none }}"
+          en_route: "{{ refuel and dist >= 5 }}"
+          ref: >
+            {% set k = state_attr(ent, 'km_since_refuel') | float(0) %}
+            {{ (state_attr(ent, 'litres_since_refuel') | float(0) / k * 100) if k >= 100 else 6.0 }}
+          used: "{{ (dist * ref / 100) | round(1) if en_route else 0 if refuel else (l_prev - litres) | round(1) }}"
+          l100: "{{ ref | round(1) if en_route else ((used / dist) * 100) | round(1) if (dist > 0 and not refuel) else none }}"
           km_rf: "{{ 0 if refuel else (state_attr(ent, 'km_since_refuel') | float(0) + dist) }}"
           l_rf: "{{ 0 if refuel else (state_attr(ent, 'litres_since_refuel') | float(0) + used) }}"
           trip:
@@ -47,13 +57,14 @@ template:
             litres: "{{ used }}"
             l100: "{{ l100 }}"
             refuel: "{{ refuel }}"
+            estimated: "{{ en_route }}"
     sensor:
       - name: "Car last trip consumption"
         unique_id: car_last_trip_consumption
         icon: mdi:gas-station
         unit_of_measurement: "L/100km"
         state_class: measurement
-        state: "{{ l100 }}"
+        state: "{{ none if en_route else l100 }}"
         attributes:
           km_end: "{{ km }}"
           litres_end: "{{ litres }}"
