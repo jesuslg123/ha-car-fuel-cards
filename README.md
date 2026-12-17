@@ -44,8 +44,8 @@ fuel: sensor.my_car_fuel_quantity     # fuel in tank, L (needs state_class)
 | `good_below` / `bad_above` | `5.5` / `7` | L/100km colour thresholds (green / orange / red) |
 | `language` | HA language | Force `en` or `es` |
 
-How consumption is calculated: for each period it adds up the litres that left the tank and divides by the km driven.
-Hours where the fuel level went up (a refuel) are left out, so filling the tank never shows as negative consumption.
+How consumption is calculated: the litres of each tank are spread over the trips made with it (see
+[whole litres](#whole-litres)), then added up per period. Filling the tank never shows as negative consumption.
 
 ## car-trips-card
 
@@ -53,7 +53,9 @@ Needs a sensor that keeps a list of trips in an attribute. A ready-to-use templa
 [`examples/car_trips_package.yaml`](examples/car_trips_package.yaml): copy it, change the two source entities, restart.
 It also creates **Car average consumption since refuel**, handy as a tile.
 
-If the car doesn't report right after refuelling (some only report when switched off *and* locked), the refuel shows up at the end of the next trip. The package then estimates that trip with the previous tank's average and the card shows it as `~5.1 L/100` with a ⛽ mark.
+If the car doesn't report right after refuelling (some only report when switched off *and* locked), the refuel shows up at the end of the next trip. That trip is then estimated with your car's average and shown in blue with a ⛽ mark.
+
+Upgrading from v1.1: replace the package with the new one. It keeps the raw readings in a new attribute, so its trip list starts again from empty.
 
 ```yaml
 type: custom:car-trips-card
@@ -70,11 +72,23 @@ entity: sensor.car_last_trip_consumption
 | `good_below` / `bad_above` | `5.5` / `7` | L/100km colour thresholds |
 | `language` | HA language | Force `en` or `es` |
 
-## A note on accuracy
+## Whole litres
 
-Many cars report the tank level in whole litres. A 5 km trip shows as 0 L or 1 L, which is meaningless as a
-per-trip value. That's why short trips are flagged and the history card groups data by day, week or month.
-The longer the period, the more accurate the figure.
+Many cars report the tank level in whole litres, so a 3 km trip shows as 0 L/100km or 33 L/100km. Both the history card
+and the example package correct for this. "23 L" is read as "somewhere from 23 to 24 L", and each tank is solved as a
+whole: the most likely real level at every reading, given that trips vary around your car's own average, which is learned
+from your data.
+
+Typical error per trip in simulated driving (trips varying by 1.3 L/100km):
+
+| Trip length | Raw readings | Spread |
+|---|---|---|
+| up to 15 km | 9.2 L/100km | 1.6 L/100km |
+| 15 to 50 km | 1.6 L/100km | 0.9 L/100km |
+| over 50 km | 0.5 L/100km | 0.4 L/100km |
+
+Very short trips end up close to your average, because the readings can't tell them apart. That's why the trips card still
+shows "short" for them. Recent values can change a little when the next litre drops.
 
 ## License
 

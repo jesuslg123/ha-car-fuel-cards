@@ -4,7 +4,7 @@
  *  - car-trips-card: list of trips grouped by day, with progressive loading.
  * https://github.com/jesuslg123/ha-car-fuel-cards  (MIT)
  */
-const CFC_VERSION = "1.1.0";
+const CFC_VERSION = "1.2.0";
 
 const CFC_STRINGS = {
   en: {
@@ -13,10 +13,10 @@ const CFC_STRINGS = {
     refuels: "refuels", tap: "Tap a bar to see details", consumption: "Consumption (L/100km)",
     distance: "Distance (km)", tank: "Tank (L)", refuel: "refuel", tank_lvl: "tank", week_of: "Week",
     loading_err: "Error loading data", no_data: "No data",
-    hist_foot: (k) => `Light consumption bars: less than ${k} km in that period, low-confidence value (many cars report whole litres only). Periods with a refuel are excluded from consumption.`,
+    hist_foot: (k) => `Light consumption bars: less than ${k} km in that period, low-confidence value. Many cars report whole litres only, so litres are spread over the trips between readings.`,
     trips: "Recent trips", of: "of", no_trips: "No trips yet", today: "Today", yesterday: "Yesterday",
-    short: "short", refuel_pill: "Refuel", refilled: "tank refilled", en_route: "refuel en route", est: "estimated", more: (n) => `Show ${n} more`,
-    trips_foot: (k) => `"short": under ${k} km or 0 L; with whole-litre readings that value is not reliable. "~": refuel during the trip, estimated with the previous tank's average.`,
+    short: "short", refuel_pill: "Refuel", refilled: "tank refilled", en_route: "refuel en route", before: "refuelled before", more: (n) => `Show ${n} more`,
+    trips_foot: (k) => `"short": under ${k} km, too little to tell its consumption. "~": the car reports whole litres, so they are spread over the trips. Blue: refuel during the trip, estimated with your average.`,
   },
   es: {
     history: "Histórico", week: "Semana", month: "Mes", quarter: "3 meses", year: "Año", dates: "Fechas",
@@ -24,10 +24,10 @@ const CFC_STRINGS = {
     refuels: "repostajes", tap: "Toca una barra para ver el detalle", consumption: "Consumo (L/100km)",
     distance: "Km recorridos", tank: "Depósito (L)", refuel: "repostaje", tank_lvl: "depósito", week_of: "Semana",
     loading_err: "Error cargando datos", no_data: "Sin datos",
-    hist_foot: (k) => `Barras de consumo claras: menos de ${k} km en ese periodo, dato poco fiable (muchos coches dan los litros sin decimales). Los periodos con repostaje no cuentan para el consumo.`,
+    hist_foot: (k) => `Barras de consumo claras: menos de ${k} km en ese periodo, dato poco fiable. El coche da los litros sin decimales, así que se reparten entre los viajes de cada depósito.`,
     trips: "Últimos viajes", of: "de", no_trips: "Sin viajes todavía", today: "Hoy", yesterday: "Ayer",
-    short: "corto", refuel_pill: "Repostaje", refilled: "depósito rellenado", en_route: "repostaje en ruta", est: "estimado", more: (n) => `Mostrar ${n} más`,
-    trips_foot: (k) => `"corto": menos de ${k} km o 0 L; con litros sin decimales ese dato no es fiable. "~": repostaje durante el viaje, estimado con la media del depósito anterior.`,
+    short: "corto", refuel_pill: "Repostaje", refilled: "depósito rellenado", en_route: "repostaje en ruta", before: "repostaje antes de salir", more: (n) => `Mostrar ${n} más`,
+    trips_foot: (k) => `"corto": menos de ${k} km, muy poco para saber su consumo. "~": el coche da litros enteros y se reparten entre los viajes. Azul: repostaje durante el viaje, estimado con tu media.`,
   },
 };
 
@@ -52,6 +52,47 @@ const ymd = (d) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0
 const tsOf = (v) => (typeof v === "number" ? v : new Date(v).getTime());
 const isTrue = (x) => x === true || x === "True" || x === "true";
 const isRefuel = (v) => v.repostaje === true || v.repostaje === "True" || v.refuel === true || v.refuel === "True";
+
+/*
+ * Spread whole-litre fuel readings over the trips between them.
+ * "23 L" means 23 to 24 L, so a single drop says little about one short trip. For each tank this
+ * finds the most likely real level at every reading, assuming trips vary about 1.3 L/100km
+ * around this car's own average (which starts at 5.5 and is learned from the data).
+ * readings: [{t, km, l}], oldest first. Returns [{t, km, l, refuel}], one per distance step or refuel.
+ * Keep in sync with examples/car_trips_package.yaml.
+ */
+function cfcSpreadFuel(readings) {
+  const tanks = [];
+  for (const q of readings) {
+    const p = tanks[tanks.length - 1], last = p && p[p.length - 1];
+    if (!last || q.l - last.l >= 3) tanks.push([{ ...q }]);
+    else if (q.km > last.km) p.push({ ...q, l: Math.min(q.l, last.l) });
+    else last.l = Math.min(q.l, last.l);
+  }
+  let lit = 0, dist = 0;
+  for (const p of tanks) { lit += p[0].l - p[p.length - 1].l; dist += p[p.length - 1].km - p[0].km; }
+  const avg = (100 * (lit + 3)) / (dist + (3 / 5.5) * 100);
+  const out = [];
+  let prev = null;
+  for (const p of tanks) {
+    const n = p.length, x0 = p[0].km, c = [], d = [], g = [];
+    // Refuel: at the station (no distance) or only noticed at the end of the next trip.
+    if (prev) out.push({ t: p[0].t, km: x0 - prev.km, l: ((x0 - prev.km) * avg) / 100, refuel: true });
+    const w = (i) => (i > 0 && i < n ? 1 / (0.013 * (p[i].km - p[i - 1].km)) ** 2 : 0);
+    for (let i = 0; i < n; i++) {
+      const a = w(i), b = w(i + 1), piv = 12 + b + (i ? a * (1 - c[i - 1]) : 0);
+      d.push((12 * (p[i].l + 0.5 + (avg * (p[i].km - x0)) / 100) + (i ? a * d[i - 1] : 0)) / piv);
+      c.push(b / piv);
+    }
+    for (let i = n - 1; i >= 0; i--) g[i] = d[i] + (i < n - 1 ? c[i] * g[i + 1] : 0);
+    for (let i = 1; i < n; i++) {
+      const km = p[i].km - p[i - 1].km;
+      out.push({ t: p[i].t, km, l: Math.max(0, g[i - 1] - g[i] + (km * avg) / 100), refuel: false });
+    }
+    prev = p[n - 1];
+  }
+  return out;
+}
 
 function niceMax(v, min) {
   const m = Math.max(v, min || 1);
@@ -128,7 +169,7 @@ class CarFuelHistoryCard extends HTMLElement {
     if (unit === "month") t = new Date(s.getFullYear(), s.getMonth(), 1);
     while (t < e) {
       const n = unit === "day" ? addDays(t, 1) : unit === "week" ? addDays(t, 7) : addMonths(t, 1);
-      b.push({ s: new Date(Math.max(t, s)), e: new Date(Math.min(n, e)), km: 0, kmc: 0, l: 0, refuel: 0, fuelEnd: null });
+      b.push({ s: new Date(Math.max(t, s)), e: new Date(Math.min(n, e)), km: 0, l: 0, refuel: 0, fuelEnd: null });
       t = n;
     }
     return { s, e, unit, src, b };
@@ -166,7 +207,8 @@ class CarFuelHistoryCard extends HTMLElement {
       if (!this._cache[key]) {
         this._cache[key] = await this._hass.callWS({
           type: "recorder/statistics_during_period",
-          start_time: r.s.toISOString(), end_time: r.e.toISOString(),
+          // Wider than the range: a litre drop after it still tells how much was used inside it.
+          start_time: addDays(r.s, -45).toISOString(), end_time: addDays(r.e, 45).toISOString(),
           statistic_ids: [this._c.mileage, this._c.fuel],
           period: r.src, types: ["state", "change"],
         });
@@ -184,24 +226,27 @@ class CarFuelHistoryCard extends HTMLElement {
   _aggregate(r, res) {
     const kmRows = res[this._c.mileage] || [], fRows = res[this._c.fuel] || [];
     const idx = (t) => { for (let i = 0; i < r.b.length; i++) if (t >= r.b[i].s && t < r.b[i].e) return i; return -1; };
-    const line = [], refuelStarts = new Set();
+    const line = [], byT = new Map();
     for (const f of fRows) {
+      if (f.state == null) continue;
       const t = tsOf(f.start), i = idx(t);
-      if (i < 0) continue;
-      const b = r.b[i], dc = Number(f.change) || 0;
-      if (dc > 0.5) { b.refuel++; refuelStarts.add(t); } else if (dc < 0) b.l += -dc;
-      if (f.state != null) { b.fuelEnd = Number(f.state); line.push([tsOf(f.end || t), Number(f.state)]); }
+      byT.set(t, { t, l: Number(f.state) });
+      if (i >= 0) { r.b[i].fuelEnd = Number(f.state); line.push([tsOf(f.end || t), Number(f.state)]); }
     }
     for (const k of kmRows) {
-      const t = tsOf(k.start), i = idx(t);
-      if (i < 0) continue;
-      const dk = Math.max(0, Number(k.change) || 0);
-      r.b[i].km += dk;
-      if (!refuelStarts.has(t)) r.b[i].kmc += dk;
+      const q = byT.get(tsOf(k.start));
+      if (q && k.state != null) q.km = Number(k.state);
     }
-    for (const b of r.b) b.cons = b.kmc > 0 && b.l > 0 ? (b.l / b.kmc) * 100 : null;
-    const tot = r.b.reduce((a, b) => ({ km: a.km + b.km, kmc: a.kmc + b.kmc, l: a.l + b.l, refuel: a.refuel + b.refuel }), { km: 0, kmc: 0, l: 0, refuel: 0 });
-    tot.cons = tot.kmc > 0 && tot.l > 0 ? (tot.l / tot.kmc) * 100 : null;
+    const readings = [...byT.values()].filter((q) => q.km > 0 && Number.isFinite(q.l)).sort((x, y) => x.t - y.t);
+    for (const st of cfcSpreadFuel(readings)) {
+      const b = r.b[idx(st.t)];
+      if (!b) continue;
+      b.km += st.km; b.l += st.l;
+      if (st.refuel) b.refuel++;
+    }
+    for (const b of r.b) b.cons = b.km > 0 ? (b.l / b.km) * 100 : null;
+    const tot = r.b.reduce((a, b) => ({ km: a.km + b.km, l: a.l + b.l, refuel: a.refuel + b.refuel }), { km: 0, l: 0, refuel: 0 });
+    tot.cons = tot.km > 0 ? (tot.l / tot.km) * 100 : null;
     return { r, tot, line };
   }
 
@@ -335,7 +380,7 @@ class CarFuelHistoryCard extends HTMLElement {
     const t = d && d.tot;
     const sel = d && this._sel != null ? d.r.b[this._sel] : null;
     const detail = sel
-      ? `<b>${this._bucketName(d.r, sel)}</b><span>${f.num(sel.km)} km</span><span>${f.num(sel.l)} L</span>
+      ? `<b>${this._bucketName(d.r, sel)}</b><span>${f.num(sel.km)} km</span><span>~${f.num(sel.l, 1)} L</span>
          <span>${sel.cons != null ? f.num(sel.cons, 1) + " L/100" : "–"}</span>${sel.refuel ? `<span>⛽ ${T.refuel}</span>` : ""}
          ${sel.fuelEnd != null ? `<span>${T.tank_lvl} ${f.num(sel.fuelEnd)} L</span>` : ""}`
       : `<span class="hint">${T.tap}</span>`;
@@ -401,7 +446,7 @@ class CarFuelHistoryCard extends HTMLElement {
         <div class="charts ${this._loading ? "loading" : ""}">
           ${d ? `
           <h4>${T.consumption}</h4>
-          ${this._bars(d, "cons", { min: 8, color: (v) => consColor(v, c), fmt: (v) => f.num(v, 1), axisFmt: (v) => f.num(v), weak: (b) => b.kmc < c.min_km })}
+          ${this._bars(d, "cons", { min: 8, color: (v) => consColor(v, c), fmt: (v) => f.num(v, 1), axisFmt: (v) => f.num(v), weak: (b) => b.km < c.min_km })}
           <h4>${T.distance}</h4>
           ${this._bars(d, "km", { min: 50, color: () => "#4a90d9", fmt: (v) => f.num(v) })}
           <h4>${T.tank}</h4>
@@ -456,8 +501,9 @@ class CarTripsCard extends HTMLElement {
     this._hass = hass;
     const st = hass.states[this._c.entity];
     const list = (st && (st.attributes[this._c.attribute] || st.attributes.viajes)) || [];
-    const last = list.length ? list[list.length - 1] : null;
-    const sig = list.length + "|" + (last ? last.fin || last.end : "");
+    if (list === this._list) return;
+    this._list = list;
+    const sig = JSON.stringify(list); // past trips can change too
     if (sig === this._sig) return;
     this._sig = sig;
     // Normalise English / Spanish keys
@@ -466,6 +512,7 @@ class CarTripsCard extends HTMLElement {
       l100: v.l100 == null || v.l100 === "None" ? null : Number(v.l100), refuel: isRefuel(v),
       est: isTrue(v.estimado) || isTrue(v.estimated),
     })).reverse();
+    this._spread = this._trips.some((v) => !Number.isInteger(v.litres));
     this._render();
   }
 
@@ -474,7 +521,7 @@ class CarTripsCard extends HTMLElement {
   _level(v) {
     const T = CFC_STRINGS[cfcLang(this._hass, this._c)];
     if (v.refuel && v.est && v.l100 != null) return { cls: "fuel est", txt: "~" + this._f.num(v.l100, 1) };
-    if (v.refuel) return { cls: "fuel", txt: T.refuel_pill };
+    if (v.refuel && v.l100 == null) return { cls: "fuel", txt: T.refuel_pill };
     if (v.km < this._c.min_km || !(v.litres > 0) || v.l100 == null) return { cls: "na", txt: T.short };
     const cls = v.l100 < this._c.good_below ? "good" : v.l100 < this._c.bad_above ? "mid" : "bad";
     return { cls, txt: this._f.num(v.l100, 1) };
@@ -496,7 +543,7 @@ class CarTripsCard extends HTMLElement {
     for (const v of this._trips) {
       const k = new Date(v.end).toDateString();
       totals[k] = totals[k] || { km: 0, l: 0 };
-      if (v.refuel && !v.est) continue;
+      if (v.refuel && v.l100 == null) continue;
       totals[k].km += v.km; totals[k].l += v.litres;
     }
     const today = new Date().toDateString(), yest = new Date(Date.now() - 864e5).toDateString();
@@ -510,7 +557,7 @@ class CarTripsCard extends HTMLElement {
         ${g.rows.map((v) => {
           const lv = this._level(v);
           return `<div class="row"><div class="time">${f.hhmm(new Date(v.end))}</div>
-            <div class="info"><div class="km">${f.num(v.km)} km</div><div class="l">${v.refuel && v.est ? "~" + f.num(v.litres, 1) + " L · ⛽ " + T.en_route : v.refuel ? T.refilled : f.num(v.litres) + " L"}</div></div>
+            <div class="info"><div class="km">${f.num(v.km)} km</div><div class="l">${v.refuel && v.l100 == null ? T.refilled : (this._spread ? "~" + f.num(v.litres, 1) : f.num(v.litres)) + " L" + (v.refuel ? " · ⛽ " + (v.est ? T.en_route : T.before) : "")}</div></div>
             <div class="pill ${lv.cls}">${lv.txt}${["good", "mid", "bad", "fuel est"].includes(lv.cls) ? "<small> L/100</small>" : ""}</div></div>`;
         }).join("")}`;
     }).join("");
