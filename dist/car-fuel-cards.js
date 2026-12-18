@@ -4,7 +4,7 @@
  *  - car-trips-card: list of trips grouped by day, with progressive loading.
  * https://github.com/jesuslg123/ha-car-fuel-cards  (MIT)
  */
-const CFC_VERSION = "1.2.1";
+const CFC_VERSION = "1.3.0";
 
 const CFC_STRINGS = {
   en: {
@@ -511,6 +511,8 @@ class CarTripsCard extends HTMLElement {
       end: v.fin || v.end, km: Number(v.km), litres: Number(v.litros != null ? v.litros : v.litres),
       l100: v.l100 == null || v.l100 === "None" ? null : Number(v.l100), refuel: isRefuel(v),
       est: isTrue(v.estimado) || isTrue(v.estimated),
+      from: v.desde != null ? Number(v.desde) : v.from != null ? Number(v.from) : null,
+      to: v.hasta != null ? Number(v.hasta) : v.to != null ? Number(v.to) : null,
     })).reverse();
     this._spread = this._trips.some((v) => !Number.isInteger(v.litres));
     this._render();
@@ -559,6 +561,12 @@ class CarTripsCard extends HTMLElement {
       return `<div class="day"><div class="dayname">${dayName(g)} <span>${g.d.getDate()} ${f.mon(g.d)}</span></div>
         <div class="daytot">${f.num(t.km)} km${avg ? " · " + avg : ""}</div></div>
         ${g.rows.map((v) => {
+          if (v.from != null && v.to != null) {
+            // Refuel entry: litres added and the jump of the gauge.
+            return `<div class="row"><div class="time">${f.hhmm(new Date(v.end))}</div>
+              <div class="info"><div class="km">+${f.num(v.litres)} L</div><div class="l">${T.tank_lvl} ${f.num(v.from)} → ${f.num(v.to)} L</div></div>
+              <div class="pill fuel">⛽ ${T.refuel_pill}</div></div>`;
+          }
           const lv = this._level(v);
           return `<div class="row"><div class="time">${f.hhmm(new Date(v.end))}</div>
             <div class="info"><div class="km">${f.num(v.km)} km</div><div class="l">${v.refuel && v.l100 == null ? T.refilled : (this._spread ? "~" + f.num(v.litres, 1) : f.num(v.litres)) + " L" + (v.refuel ? " · ⛽ " + (v.est ? T.en_route : T.before) : "")}</div></div>

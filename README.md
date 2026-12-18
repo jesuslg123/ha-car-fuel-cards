@@ -53,7 +53,7 @@ Needs a sensor that keeps a list of trips in an attribute. A ready-to-use templa
 [`examples/car_trips_package.yaml`](examples/car_trips_package.yaml): copy it, change the two source entities, restart.
 It also creates **Car average consumption since refuel**, handy as a tile.
 
-If the car doesn't report right after refuelling (some only report when switched off *and* locked), the refuel shows up at the end of the next trip. That trip is then estimated with your car's average and shown in blue with a ⛽ mark.
+If the car doesn't report right after refuelling (some only report when switched off *and* locked), the refuel shows up at the end of the next trip. That trip is then estimated with your car's average and shown in blue with a ⛽ mark. Every refuel also gets its own row with the litres added and the gauge before and after.
 
 Upgrading from v1.1: replace the package with the new one. It keeps the raw readings in a new attribute, so its trip list starts again from empty.
 
@@ -65,7 +65,7 @@ entity: sensor.car_last_trip_consumption
 | Option | Default | Description |
 |---|---|---|
 | `entity` | **required** | Sensor with the trips attribute |
-| `attribute` | `trips` | Attribute holding the list (`{end, km, litres, l100, refuel, estimated}` items) |
+| `attribute` | `trips` | Attribute holding the list (`{end, km, litres, l100, refuel, estimated}` items; refuels also carry `from` and `to`, the gauge before and after) |
 | `title` | `Recent trips` | Card title |
 | `page_size` | `8` | Trips loaded per page |
 | `min_km` | `15` | Shorter trips show their consumption greyed out (rough value), or "short" with raw whole litres |

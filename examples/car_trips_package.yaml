@@ -68,8 +68,13 @@ template:
             {% set out = namespace(km=0, l=0) %}
             {% for p in tanks %}
               {% set x0 = p[0][1] %}
-              {% if ns.prev is not none and x0 > ns.prev[1] %}
-                {% set d = x0 - ns.prev[1] %}
+              {# Refuel: its own entry with the level before and after. If the car only reported at the end of the
+                 next trip, the refuel was at its start and that trip is estimated with the average. #}
+              {% set d = x0 - ns.prev[1] if ns.prev is not none else 0 %}
+              {% if ns.prev is not none %}
+                {% set ns.trips = ns.trips + [{'start': ns.prev[0], 'end': ns.prev[0] if d > 0 else p[0][0], 'km': 0, 'litres': (p[0][2] - ns.prev[2] + d * avg / 100) | round(1), 'l100': none, 'refuel': true, 'estimated': false, 'from': ns.prev[2], 'to': p[0][2]}] %}
+              {% endif %}
+              {% if d > 0 %}
                 {% set ns.trips = ns.trips + [{'start': ns.prev[0], 'end': p[0][0], 'km': d | round(0) | int, 'litres': (d * avg / 100) | round(2), 'l100': avg | round(1), 'refuel': true, 'estimated': true}] %}
               {% endif %}
               {% set f = namespace(c=[], d=[], g=[], next=0) %}
@@ -91,7 +96,7 @@ template:
                 {% set i = loop.index0 %}
                 {% set d = q[1] - p[i][1] %}
                 {% set l = [f.g[i] - f.g[i + 1] + d * avg / 100, 0] | max %}
-                {% set ns.trips = ns.trips + [{'start': p[i][0], 'end': q[0], 'km': d | round(0) | int, 'litres': l | round(2), 'l100': (l / d * 100) | round(1), 'refuel': i == 0 and ns.prev is not none and x0 <= ns.prev[1], 'estimated': false}] %}
+                {% set ns.trips = ns.trips + [{'start': p[i][0], 'end': q[0], 'km': d | round(0) | int, 'litres': l | round(2), 'l100': (l / d * 100) | round(1), 'refuel': false, 'estimated': false}] %}
               {% endfor %}
               {% set out.km = p[-1][1] - x0 %}
               {% set out.l = [f.g[0] - f.g[-1] + out.km * avg / 100, 0] | max %}
