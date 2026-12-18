@@ -4,7 +4,7 @@
  *  - car-trips-card: list of trips grouped by day, with progressive loading.
  * https://github.com/jesuslg123/ha-car-fuel-cards  (MIT)
  */
-const CFC_VERSION = "1.2.0";
+const CFC_VERSION = "1.2.1";
 
 const CFC_STRINGS = {
   en: {
@@ -16,7 +16,7 @@ const CFC_STRINGS = {
     hist_foot: (k) => `Light consumption bars: less than ${k} km in that period, low-confidence value. Many cars report whole litres only, so litres are spread over the trips between readings.`,
     trips: "Recent trips", of: "of", no_trips: "No trips yet", today: "Today", yesterday: "Yesterday",
     short: "short", refuel_pill: "Refuel", refilled: "tank refilled", en_route: "refuel en route", before: "refuelled before", more: (n) => `Show ${n} more`,
-    trips_foot: (k) => `"short": under ${k} km, too little to tell its consumption. "~": the car reports whole litres, so they are spread over the trips. Blue: refuel during the trip, estimated with your average.`,
+    trips_foot: (k) => `"~": the car reports whole litres, so they are spread over the trips. Grey: under ${k} km, rough value close to your average. Blue: refuel during the trip, estimated with your average.`,
   },
   es: {
     history: "Histórico", week: "Semana", month: "Mes", quarter: "3 meses", year: "Año", dates: "Fechas",
@@ -27,7 +27,7 @@ const CFC_STRINGS = {
     hist_foot: (k) => `Barras de consumo claras: menos de ${k} km en ese periodo, dato poco fiable. El coche da los litros sin decimales, así que se reparten entre los viajes de cada depósito.`,
     trips: "Últimos viajes", of: "de", no_trips: "Sin viajes todavía", today: "Hoy", yesterday: "Ayer",
     short: "corto", refuel_pill: "Repostaje", refilled: "depósito rellenado", en_route: "repostaje en ruta", before: "repostaje antes de salir", more: (n) => `Mostrar ${n} más`,
-    trips_foot: (k) => `"corto": menos de ${k} km, muy poco para saber su consumo. "~": el coche da litros enteros y se reparten entre los viajes. Azul: repostaje durante el viaje, estimado con tu media.`,
+    trips_foot: (k) => `"~": el coche da litros enteros y se reparten entre los viajes. Gris: menos de ${k} km, valor orientativo cercano a tu media. Azul: repostaje durante el viaje, estimado con tu media.`,
   },
 };
 
@@ -522,7 +522,11 @@ class CarTripsCard extends HTMLElement {
     const T = CFC_STRINGS[cfcLang(this._hass, this._c)];
     if (v.refuel && v.est && v.l100 != null) return { cls: "fuel est", txt: "~" + this._f.num(v.l100, 1) };
     if (v.refuel && v.l100 == null) return { cls: "fuel", txt: T.refuel_pill };
-    if (v.km < this._c.min_km || !(v.litres > 0) || v.l100 == null) return { cls: "na", txt: T.short };
+    if (v.km < this._c.min_km || !(v.litres > 0) || v.l100 == null) {
+      // Short trip: with spread litres there is still a value, shown greyed out as a rough guide.
+      if (this._spread && v.l100 != null) return { cls: "na val", txt: "~" + this._f.num(v.l100, 1) };
+      return { cls: "na", txt: T.short };
+    }
     const cls = v.l100 < this._c.good_below ? "good" : v.l100 < this._c.bad_above ? "mid" : "bad";
     return { cls, txt: this._f.num(v.l100, 1) };
   }
@@ -558,7 +562,7 @@ class CarTripsCard extends HTMLElement {
           const lv = this._level(v);
           return `<div class="row"><div class="time">${f.hhmm(new Date(v.end))}</div>
             <div class="info"><div class="km">${f.num(v.km)} km</div><div class="l">${v.refuel && v.l100 == null ? T.refilled : (this._spread ? "~" + f.num(v.litres, 1) : f.num(v.litres)) + " L" + (v.refuel ? " · ⛽ " + (v.est ? T.en_route : T.before) : "")}</div></div>
-            <div class="pill ${lv.cls}">${lv.txt}${["good", "mid", "bad", "fuel est"].includes(lv.cls) ? "<small> L/100</small>" : ""}</div></div>`;
+            <div class="pill ${lv.cls}">${lv.txt}${["good", "mid", "bad", "fuel est", "na val"].includes(lv.cls) ? "<small> L/100</small>" : ""}</div></div>`;
         }).join("")}`;
     }).join("");
 
@@ -586,6 +590,7 @@ class CarTripsCard extends HTMLElement {
         .na { background:var(--secondary-background-color); color:var(--secondary-text-color); font-weight:400; font-size:12px; }
         .fuel { background:color-mix(in srgb, #4a90d9 16%, transparent); color:#4a90d9; font-size:12px; }
         .fuel.est { font-size:14px; }
+        .na.val { font-size:14px; font-weight:500; opacity:.75; }
         .more { display:block; width:100%; margin:10px 0 4px; padding:10px; border:none; border-radius:10px; background:var(--secondary-background-color); color:var(--primary-color); font:inherit; font-size:14px; font-weight:500; cursor:pointer; }
         .foot { font-size:11px; color:var(--secondary-text-color); padding:8px 0 4px; }
         .empty { padding:16px 0; color:var(--secondary-text-color); }

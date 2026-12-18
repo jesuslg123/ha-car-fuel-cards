@@ -68,7 +68,7 @@ entity: sensor.car_last_trip_consumption
 | `attribute` | `trips` | Attribute holding the list (`{end, km, litres, l100, refuel, estimated}` items) |
 | `title` | `Recent trips` | Card title |
 | `page_size` | `8` | Trips loaded per page |
-| `min_km` | `15` | Shorter trips show "short" instead of a consumption value |
+| `min_km` | `15` | Shorter trips show their consumption greyed out (rough value), or "short" with raw whole litres |
 | `good_below` / `bad_above` | `5.5` / `7` | L/100km colour thresholds |
 | `language` | HA language | Force `en` or `es` |
 
@@ -87,8 +87,8 @@ Typical error per trip in simulated driving (trips varying by 1.3 L/100km):
 | 15 to 50 km | 1.6 L/100km | 0.9 L/100km |
 | over 50 km | 0.5 L/100km | 0.4 L/100km |
 
-Very short trips end up close to your average, because the readings can't tell them apart. That's why the trips card still
-shows "short" for them. Recent values can change a little when the next litre drops.
+Very short trips end up close to your average, because the readings can't tell them apart. That's why the trips card shows them
+greyed out. Recent values can change a little when the next litre drops.
 
 ## License
 
